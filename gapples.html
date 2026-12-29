@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>3D PvP Bot Arena - Rising Lava</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body { margin: 0; overflow: hidden; background: #0f172a; font-family: system-ui, sans-serif; color: white; }
+
+    /* Top HUD & Scoreboard */
+    #hud {
+      position: fixed; top: 12px; left: 12px; right: 12px;
+      display: flex; justify-content: space-between; align-items: flex-start;
+      pointer-events: none; z-index: 10;
+    }
+    .bar-wrap { width: 140px; background: rgba(0,0,0,0.6); border: 2px solid #fff; border-radius: 8px; padding: 4px; }
+    .label { font-size: 11px; font-weight: bold; margin-bottom: 3px; display: flex; justify-content: space-between; }
+    .bar { height: 12px; border-radius: 4px; transition: width 0.1s; }
+    #playerHp { background: #22c55e; width: 100%; }
+    #botHp { background: #ef4444; width: 100%; }
+
+    #scoreboard {
+      background: rgba(15, 23, 42, 0.8); border: 2px solid #f59e0b; border-radius: 10px;
+      padding: 6px 14px; text-align: center; font-size: 12px; line-height: 1.4;
+    }
+    #scoreboard .round-title { color: #fbbf24; font-weight: bold; font-size: 13px; }
+    #lavaAlert { color: #f97316; font-weight: bold; font-size: 11px; }
+
+    /* Crosshair */
+    #crosshair {
+      position: fixed; top: 50%; left: 50%; width: 16px; height: 16px;
+      transform: translate(-50%, -50%); pointer-events: none; z-index: 10;
+    }
+    #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(255,255,255,0.9); }
+    #crosshair::before { top: 7px; left: 0; width: 16px; height: 2px; }
+    #crosshair::after { left: 7px; top: 0; width: 2px; height: 16px; }
+
+    /* Overlay for Lobby / Countdown / Round End */
+    #overlay {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.82);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; z-index: 20; padding: 20px;
+    }
+    #overlay h1 { margin: 0 0 8px; font-size: 32px; color: #fbbf24; }
+    #overlay p { margin: 0 0 16px; font-size: 14px; color: #cbd5e1; max-width: 340px; }
+    button.play-btn {
+      padding: 12px 30px; font-size: 18px; font-weight: bold;
+      background: #3b82f6; color: white; border: none; border-radius: 10px; cursor: pointer;
+    }
+
+    /* Mobile Controls */
+    #mobileControls {
+      position: fixed; bottom: 18px; left: 18px; right: 18px;
+      display: flex; justify-content: space-between; align-items: flex-end; z-index: 15; pointer-events: none;
+    }
+    .dpad { display: grid; grid-template-columns: repeat(3, 48px); gap: 6px; pointer-events: auto; }
+    .ctrl {
+      width: 48px; height: 48px; background: rgba(255,255,255,0.2); border: 1px solid rgba(255,255,255,0.4);
+      border-radius: 10px; color: white; font-size: 18px; font-weight: bold; display: flex;
+      align-items: center; justify-content: center;
+    }
+    .shoot-btn {
+      pointer-events: auto; width: 82px; height: 82px; border-radius: 50%;
+      background: rgba(239,68,68,0.8); border: 3px solid white; color: white;
+      font-weight: bold; font-size: 15px; display: flex; align-items: center; justify-content: center;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="hud">
+    <div class="bar-wrap">
+      <div class="label"><span>YOU</span><span id="pWins">W: 0</span></div>
+      <div class="bar" id="playerHp"></div>
+    </div>
+
+    <div id="scoreboard">
+      <div class="round-title" id="roundLabel">LOBBY</div>
+      <div id="stateLabel">Round 1 / 3</div>
+      <div id="lavaAlert">Lava Y: -2.0</div>
+    </div>
+
+    <div class="bar-wrap">
+      <div class="label"><span>BOT</span><span id="bWins">W: 0</span></div>
+      <div class="bar" id="botHp"></div>
+    </div>
+  </div>
+
+  <div id="crosshair"></div>
+
+  <div id="overlay">
+    <h1 id="title">3D PvP Bot Arena</h1>
+    <p id="subtitle">Best of 3 rounds with rising lava.<br>PC: Click to lock mouse • WASD • Click to shoot<br>Mobile: Buttons • Drag screen to aim</p>
+    <button class="play-btn" id="startBtn">PLAY MATCH</button>
+  </div>
+
+  <div id="mobileControls">
+    <div class="dpad">
+      <div></div><div class="ctrl" data-key="KeyW">▲</div><div></div>
+      <div class="ctrl" data-key="KeyA">◀</div><div class="ctrl" data-key="KeyS">▼</div><div class="ctrl" data-key="KeyD">▶</div>
+    </div>
+    <div class="shoot-btn" id="shootBtn">FIRE</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f172a);
+    scene.fog = new THREE.Fog(0x0f172a, 15, 70);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    // Lighting
+    scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    dirLight.position.set(15, 30, 15);
+    scene.add(dirLight);
+
+    // Arena Floor & Grid
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(60, 60),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+    scene.add(new THREE.GridHelper(60, 30, 0x334155, 0x334155));
+
+    // Rising Lava Plane
+    const lava = new THREE.Mesh(
+      new THREE.BoxGeometry(60, 1, 60),
+      new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.7, transparent: true, opacity: 0.85 })
+    );
+    lava.position.y = -2.0;
+    scene.add(lava);
+
+    // Arena Walls & Cover Pillars
+    const makeBox = (w, h, d, x, z, color = 0x475569) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color }));
+      m.position.set(x, h / 2, z);
+      scene.add(m);
+    };
+    makeBox(60, 5, 1, 0, -30); makeBox(60, 5, 1, 0, 30);
+    makeBox(1, 5, 60, -30, 0); makeBox(1, 5, 60, 30, 0);
+    makeBox(3, 6, 3, -10, -10, 0x3b82f6); makeBox(3, 6, 3, 10, 10, 0x3b82f6);
+    makeBox(3, 6, 3, -10, 10, 0x3b82f6);  makeBox(3, 6, 3, 10, -10, 0x3b82f6);
+
+    // Bot
+    const bot = new THREE.Group();
+    const botBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.6, 1.0, 4, 8), new THREE.MeshStandardMaterial({ color: 0xef4444 }));
+    botBody.position.y = 1.1;
+    const botEye = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.25, 0.3), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+    botEye.position.set(0, 1.5, 0.5);
+    bot.add(botBody, botEye);
+    scene.add(bot);
+
+    // State Machine
+    const TOTAL_ROUNDS = 3;
+    let state = 'LOBBY'; // LOBBY, COUNTDOWN, ACTIVE, ENDING
+    let currentRound = 1, playerWins = 0, botWins = 0;
+    let playerHp = 100, botHp = 100;
+    let lavaY = -2.0, lavaTimer = 0;
+    let yaw = 0, pitch = 0;
+    let botShootTimer = 0, botStrafeDir = 1, botStrafeTimer = 0;
+    const keys = {};
+    const bullets = [];
+    const playerPos = new THREE.Vector3(0, 1.6, 18);
+
+    // UI Elements
+    const playerHpEl = document.getElementById('playerHp');
+    const botHpEl = document.getElementById('botHp');
+    const pWinsEl = document.getElementById('pWins');
+    const bWinsEl = document.getElementById('bWins');
+    const roundLabelEl = document.getElementById('roundLabel');
+    const stateLabelEl = document.getElementById('stateLabel');
+    const lavaAlertEl = document.getElementById('lavaAlert');
+    const overlay = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const subtitleEl = document.getElementById('subtitle');
+    const startBtn = document.getElementById('startBtn');
+
+    function updateHUD() {
+      playerHpEl.style.width = Math.max(0, playerHp) + '%';
+      botHpEl.style.width = Math.max(0, botHp) + '%';
+      pWinsEl.textContent = 'W: ' + playerWins;
+      bWinsEl.textContent = 'W: ' + botWins;
+      roundLabelEl.textContent = state === 'LOBBY' ? 'LOBBY' : `ROUND ${currentRound} / ${TOTAL_ROUNDS}`;
+      stateLabelEl.textContent = state;
+      lavaAlertEl.textContent = `Lava Y: ${lavaY.toFixed(1)}`;
+    }
+
+    function clearBullets() {
+      bullets.forEach(b => scene.remove(b.mesh));
+      bullets.length = 0;
+    }
+
+    function startCountdown() {
+      state = 'COUNTDOWN';
+      clearBullets();
+      playerHp = 100; botHp = 100;
+      lavaY = -2.0; lava.position.y = lavaY;
+      playerPos.set(0, 1.6, 18);
+      bot.position.set(0, 0, -18);
+      yaw = 0; pitch = 0;
+      updateHUD();
+
+      let count = 3;
+      overlay.style.display = 'flex';
+      startBtn.style.display = 'none';
+      titleEl.textContent = `Round ${currentRound}`;
+      subtitleEl.textContent = `Starting in ${count}...`;
+
+      const timer = setInterval(() => {
+        count--;
+        if (count > 0) {
+          subtitleEl.textContent = `Starting in ${count}...`;
+        } else {
+          clearInterval(timer);
+          overlay.style.display = 'none';
+          state = 'ACTIVE';
+          updateHUD();
+        }
+      }, 1000);
+    }
+
+    function finishRound(playerWon) {
+      state = 'ENDING';
+      if (playerWon) playerWins++; else botWins++;
+      updateHUD();
+
+      overlay.style.display = 'flex';
+      startBtn.style.display = 'none';
+
+      if (currentRound < TOTAL_ROUNDS) {
+        titleEl.textContent = playerWon ? 'ROUND WIN!' : 'BOT TAKES ROUND';
+        subtitleEl.textContent = 'Next round starting shortly...';
+        currentRound++;
+        setTimeout(startCountdown, 2500);
+      } else {
+        document.exitPointerLock?.();
+        const champion = playerWins > botWins ? 'YOU ARE CHAMPION!' : (botWins > playerWins ? 'BOT IS CHAMPION!' : 'MATCH DRAW!');
+        titleEl.textContent = champion;
+        subtitleEl.textContent = `Final Score — You: ${playerWins} | Bot: ${botWins}`;
+        startBtn.textContent = 'PLAY AGAIN';
+        startBtn.style.display = 'inline-block';
+        state = 'LOBBY';
+      }
+    }
+
+    function spawnBullet(origin, dir, isPlayer) {
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.22, 8, 8),
+        new THREE.MeshBasicMaterial({ color: isPlayer ? 0x38bdf8 : 0xfacc15 })
+      );
+      mesh.position.copy(origin);
+      scene.add(mesh);
+      bullets.push({ mesh, dir: dir.clone().normalize(), isPlayer, life: 2.5 });
+    }
+
+    function playerShoot() {
+      if (state !== 'ACTIVE') return;
+      const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+      spawnBullet(camera.position.clone().add(dir.clone().multiplyScalar(0.8)), dir, true);
+    }
+
+    startBtn.addEventListener('click', () => {
+      currentRound = 1; playerWins = 0; botWins = 0;
+      renderer.domElement.requestPointerLock?.();
+      startCountdown();
+    });
+
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+    window.addEventListener('mousedown', () => {
+      if (state !== 'ACTIVE') return;
+      if (document.pointerLockElement === renderer.domElement) playerShoot();
+      else renderer.domElement.requestPointerLock?.();
+    });
+    window.addEventListener('mousemove', e => {
+      if (document.pointerLockElement === renderer.domElement && state === 'ACTIVE') {
+        yaw -= e.movementX * 0.0025;
+        pitch = Math.max(-0.8, Math.min(0.8, pitch - e.movementY * 0.0025));
+      }
+    });
+
+    // Mobile Touch Controls
+    let lastTouch = null;
+    renderer.domElement.addEventListener('touchstart', e => { lastTouch = e.touches[0]; });
+    renderer.domElement.addEventListener('touchmove', e => {
+      if (state !== 'ACTIVE' || !lastTouch) return;
+      const t = e.touches[0];
+      yaw -= (t.clientX - lastTouch.clientX) * 0.006;
+      pitch = Math.max(-0.8, Math.min(0.8, pitch - (t.clientY - lastTouch.clientY) * 0.005));
+      lastTouch = t;
+    });
+    document.querySelectorAll('.ctrl').forEach(btn => {
+      const k = btn.dataset.key;
+      btn.addEventListener('touchstart', e => { e.preventDefault(); keys[k] = true; });
+      btn.addEventListener('touchend', e => { e.preventDefault(); keys[k] = false; });
+    });
+    document.getElementById('shootBtn').addEventListener('touchstart', e => { e.preventDefault(); playerShoot(); });
+
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      if (state === 'ACTIVE') {
+        // Player movement
+        const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+        const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+        const speed = 10 * dt;
+        if (keys['KeyW']) playerPos.addScaledVector(forward, speed);
+        if (keys['KeyS']) playerPos.addScaledVector(forward, -speed);
+        if (keys['KeyA']) playerPos.addScaledVector(right, -speed);
+        if (keys['KeyD']) playerPos.addScaledVector(right, speed);
+        playerPos.x = Math.max(-28, Math.min(28, playerPos.x));
+        playerPos.z = Math.max(-28, Math.min(28, playerPos.z));
+
+        camera.position.copy(playerPos);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.y = yaw;
+        camera.rotation.x = pitch;
+
+        // Rising Lava
+        lavaTimer += dt;
+        if (lavaTimer >= 0.1) {
+          lavaTimer = 0;
+          lavaY = Math.min(1.8, lavaY + 0.025);
+          lava.position.y = lavaY;
+          if (lavaY >= 0.2) {
+            playerHp -= 0.4;
+            botHp -= 0.4;
+            if (playerHp <= 0) finishRound(false);
+            else if (botHp <= 0) finishRound(true);
+          }
+          updateHUD();
+        }
+
+        // Bot AI
+        const toPlayer = new THREE.Vector3().subVectors(playerPos, bot.position);
+        toPlayer.y = 0;
+        const dist = toPlayer.length();
+        bot.lookAt(playerPos.x, 0, playerPos.z);
+
+        botStrafeTimer -= dt;
+        if (botStrafeTimer <= 0) { botStrafeDir = -botStrafeDir; botStrafeTimer = 1.5 + Math.random(); }
+
+        const botForward = toPlayer.clone().normalize();
+        const botRight = new THREE.Vector3(-botForward.z, 0, botForward.x);
+        if (dist > 14) bot.position.addScaledVector(botForward, 5.5 * dt);
+        else if (dist < 8) bot.position.addScaledVector(botForward, -4 * dt);
+        bot.position.addScaledVector(botRight, 4.5 * botStrafeDir * dt);
+        bot.position.x = Math.max(-28, Math.min(28, bot.position.x));
+        bot.position.z = Math.max(-28, Math.min(28, bot.position.z));
+
+        botShootTimer -= dt;
+        if (botShootTimer <= 0) {
+          botShootTimer = 0.85 + Math.random() * 0.4;
+          const aim = new THREE.Vector3().subVectors(playerPos, bot.position.clone().add(new THREE.Vector3(0, 1.3, 0))).normalize();
+          aim.x += (Math.random() - 0.5) * 0.08;
+          aim.y += (Math.random() - 0.5) * 0.05;
+          spawnBullet(bot.position.clone().add(new THREE.Vector3(0, 1.3, 0)), aim, false);
+        }
+
+        // Bullets
+        for (let i = bullets.length - 1; i >= 0; i--) {
+          const b = bullets[i];
+          b.mesh.position.addScaledVector(b.dir, 36 * dt);
+          b.life -= dt;
+          let hit = b.life <= 0;
+
+          if (!hit && b.isPlayer && b.mesh.position.distanceTo(bot.position.clone().add(new THREE.Vector3(0, 1.1, 0))) < 1.1) {
+            botHp -= 20; hit = true; updateHUD();
+            if (botHp <= 0) finishRound(true);
+          } else if (!hit && !b.isPlayer && b.mesh.position.distanceTo(playerPos) < 1.0) {
+            playerHp -= 10; hit = true; updateHUD();
+            if (playerHp <= 0) finishRound(false);
+          }
+
+          if (hit) { scene.remove(b.mesh); bullets.splice(i, 1); }
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    updateHUD();
+    animate();
+  </script>
+</body>
+</html>
